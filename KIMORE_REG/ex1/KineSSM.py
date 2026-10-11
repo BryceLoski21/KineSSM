@@ -5,7 +5,14 @@ from mamba_ssm import Mamba
 
 
 class AnatomicalSpatialModule(nn.Module):
-    def __init__(self, joint_num=39, in_channels=3, embed_dim=64):
+    """
+    解剖学分组空间特征提取模块
+    - 关节级特征编码
+    - 关节空间位置编码
+    - 基于骨架拓扑的局部邻接增强
+    - 解剖学分组池化
+    """
+    def __init__(self, joint_num=25, in_channels=3, embed_dim=64):
         super().__init__()
         self.joint_num = joint_num
         self.embed_dim = embed_dim
@@ -20,72 +27,96 @@ class AnatomicalSpatialModule(nn.Module):
             nn.Linear(256, embed_dim)
         )
 
+        # 关节级可学习空间位置编码
         self.spatial_pos_embed = nn.Parameter(torch.randn(1, 1, joint_num, embed_dim) * 0.02)
 
+        # 解剖学分组定义（25个关节 -> 6个组）
         self.groups = {
-            'head': [0, 1, 2],
-            'torso': [3, 4, 5, 6, 7, 8],
-            'left_arm': [9, 10, 11, 12, 13, 14, 15, 16],
-            'right_arm': [17, 18, 19, 20, 21, 22, 23, 24],
-            'left_leg': [25, 26, 27, 28, 29, 30, 31],
-            'right_leg': [32, 33, 34, 35, 36, 37, 38]
+            'head': [3],
+            'torso': [0, 1, 2, 20],
+            'left_arm': [4, 5, 6, 7, 21, 22],
+            'right_arm': [8, 9, 10, 11, 23, 24],
+            'left_leg': [12, 14, 15, 16],
+            'right_leg': [13, 17, 18, 19]
         }
 
+        # 骨架局部邻接矩阵
         self.register_buffer('local_mask', self.create_local_mask(joint_num))
 
+        # 验证分组索引
         all_indices = []
         for _, indices in self.groups.items():
             all_indices.extend(indices)
         assert sorted(all_indices) == list(range(joint_num)), "分组索引不正确"
 
     def create_local_mask(self, joint_num):
+        """
+        创建局部空间邻接矩阵
+        返回: (J, J)
+        """
         mask = torch.eye(joint_num)
 
         connections = [
-            (3, 4), (4, 5), (5, 6), (6, 7), (7, 8),
-            (2, 3), (1, 2), (0, 1),
-            (8, 9), (9, 10), (10, 11), (11, 12), (12, 13), (13, 14), (14, 15), (15, 16),
-            (8, 17), (17, 18), (18, 19), (19, 20), (20, 21), (21, 22), (22, 23), (23, 24),
-            (7, 25), (25, 26), (26, 27), (27, 28), (28, 29), (29, 30), (30, 31),
-            (7, 32), (32, 33), (33, 34), (34, 35), (35, 36), (36, 37), (37, 38),
-            (9, 17), (25, 32), (28, 35), (31, 38)
+            (0, 1), (1, 2), (2, 3), (1, 20), (20, 2),
+            (20, 4), (4, 5), (5, 6), (6, 7), (7, 21), (7, 22),
+            (20, 8), (8, 9), (9, 10), (10, 11), (11, 23), (11, 24),
+            (0, 12), (0, 13), (12, 13),
+            (12, 14), (14, 15), (15, 16),
+            (13, 17), (17, 18), (18, 19),
+            (4, 8), (14, 17), (15, 18), (16, 19)
         ]
 
         for i, j in connections:
-            if 0 <= i < joint_num and 0 <= j < joint_num:
-                mask[i, j] = 1.0
-                mask[j, i] = 1.0
-
+            if i < joint_num and j < joint_num:
+                mask[i, j] = 1
+                mask[j, i] = 1
         return mask
 
     def forward(self, x):
+        """
+        输入: (B, T, J, 3)
+        输出: (B, T, 6, D)
+        """
         B, T, J, C = x.shape
 
-        x_joint = self.joint_encoder(x)
+        # 关节特征编码
+        x_joint = self.joint_encoder(x)  # (B, T, J, D)
 
+        # 添加关节空间位置编码
         x_joint = x_joint + self.spatial_pos_embed[:, :, :J, :]
 
+        # 基于局部邻接的上下文增强
+        # 将 (B, T, J, D) 展平为 (B*T, J, D)
         x_flat = x_joint.reshape(B * T, J, self.embed_dim)
 
         adj = self.local_mask[:J, :J].to(x.device)
         adj = adj / adj.sum(dim=-1, keepdim=True).clamp_min(1.0)
 
+        # (B*T, J, D)
         x_ctx = torch.einsum('ij,bjd->bid', adj, x_flat)
         x_flat = x_flat + x_ctx
 
         x_joint = x_flat.reshape(B, T, J, self.embed_dim)
 
+        # 解剖学分组池化
         group_features = []
         for group_indices in self.groups.values():
-            group_joints = x_joint[:, :, group_indices, :]
-            group_mean = torch.mean(group_joints, dim=2)
+            group_joints = x_joint[:, :, group_indices, :]   # (B, T, len(group), D)
+            group_mean = torch.mean(group_joints, dim=2)     # (B, T, D)
             group_features.append(group_mean)
 
-        x_grouped = torch.stack(group_features, dim=2)
+        x_grouped = torch.stack(group_features, dim=2)  # (B, T, 6, D)
         return x_grouped
 
 
 class BidirectionalMambaBlock(nn.Module):
+    """
+    双向 Mamba 块：
+    - 深度可分离卷积残差路径
+    - 前向 / 反向 Mamba
+    - 双向特征融合
+    - 可选 scan_mask
+    """
     def __init__(self, embed_dim, expand=2):
         super().__init__()
         self.norm = nn.LayerNorm(embed_dim)
@@ -117,30 +148,39 @@ class BidirectionalMambaBlock(nn.Module):
         )
 
     def forward(self, x, scan_mask=None):
+        """
+        输入: (B, L, D)
+        scan_mask: (L, L) 或 None
+        """
         B, L, D = x.shape
         residual = x
 
-        conv_res = x.transpose(1, 2).unsqueeze(-1)
+        # 深度可分离卷积残差
+        conv_res = x.transpose(1, 2).unsqueeze(-1)  # (B, D, L, 1)
         conv_res = F.conv2d(
             conv_res,
-            self.depthwise_conv.weight.unsqueeze(-1),
+            self.depthwise_conv.weight.unsqueeze(-1),  # (D, 1, 3, 1)
             padding=(1, 0),
             groups=D
         )
-        conv_res = conv_res.squeeze(-1).transpose(1, 2)
+        conv_res = conv_res.squeeze(-1).transpose(1, 2)  # (B, L, D)
 
         x_norm = self.norm(x + conv_res)
 
+        # 前向扫描
         x_forward = self.forward_mamba(x_norm)
 
+        # 反向扫描
         x_backward = self.backward_mamba(x_norm.flip(1)).flip(1)
 
-        x_out = self.fusion(torch.cat([x_forward, x_backward], dim=-1))
+        # 双向融合
+        x_out = self.fusion(torch.cat([x_forward, x_backward], dim=-1))  # (B, L, D)
 
+        # 全局-局部扫描掩码
         if scan_mask is not None:
             scan_mask = scan_mask.to(x.device)
             scan_mask = scan_mask / scan_mask.sum(dim=-1, keepdim=True).clamp_min(1.0)
-            x_out = torch.matmul(scan_mask, x_out)
+            x_out = torch.matmul(scan_mask, x_out)  # (B, L, D)
 
         return residual + x_out
 
@@ -260,8 +300,14 @@ class TemporalPyramidMamba(nn.Module):
         return x_out
 
 
-class SpatialTemporalPoseMamba(nn.Module):
-    def __init__(self, joint_num=39, in_channels=3, embed_dim=64, max_frames=300, expand=2, dropout=0.3, num_classes=10):
+class KineSSM(nn.Module):
+    """
+    串行空间 -> 时间 KineSSM 架构
+    - 空间分组模块：关节位置编码 + 局部邻接增强
+    - 时间金字塔模块：时间位置编码 + T×G 全局-局部扫描掩码
+    - 回归头
+    """
+    def __init__(self, joint_num=25, in_channels=3, embed_dim=64, max_frames=194, expand=2, dropout=0.3):
         super().__init__()
 
         self.spatial_module = AnatomicalSpatialModule(
@@ -277,7 +323,7 @@ class SpatialTemporalPoseMamba(nn.Module):
             expand=expand
         )
 
-        self.classification_head = nn.Sequential(
+        self.regression_head = nn.Sequential(
             nn.LayerNorm(embed_dim),
             nn.Linear(embed_dim, 256),
             nn.GELU(),
@@ -285,14 +331,52 @@ class SpatialTemporalPoseMamba(nn.Module):
             nn.Linear(256, 128),
             nn.GELU(),
             nn.Dropout(dropout),
-            nn.Linear(128, num_classes)
+            nn.Linear(128, 1)
         )
 
     def forward(self, x):
-        spatial_feat = self.spatial_module(x)
-        temporal_feat = self.temporal_pyramid(spatial_feat)
+        """
+        输入: (B, T, J, 3)
+        输出: (B, 1)
+        """
+        spatial_feat = self.spatial_module(x)         # (B, T, 6, D)
+        temporal_feat = self.temporal_pyramid(spatial_feat)  # (B, T, 6, D)
 
-        pooled_feat = temporal_feat.mean(dim=(1, 2))
+        # 全局池化：对时间维和组维同时求均值
+        pooled_feat = temporal_feat.mean(dim=(1, 2))  # (B, D)
 
-        output = self.classification_head(pooled_feat)
+        output = self.regression_head(pooled_feat)     # (B, 1)
         return output
+
+
+if __name__ == "__main__":
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    print(f"使用设备: {device}")
+
+    batch_sizes = [1, 16, 32]
+    time_steps = [100, 194]
+    joint_num = 25
+    embed_dim = 64
+
+    for B in batch_sizes:
+        for T in time_steps:
+            print(f"\n测试: B={B}, T={T}")
+            input_data = torch.randn(B, T, joint_num, 3).to(device)
+
+            model = KineSSM(
+                joint_num=joint_num,
+                embed_dim=embed_dim,
+                max_frames=194,
+                expand=2,
+                dropout=0.3
+            ).to(device)
+
+            output = model(input_data)
+            print(f"输入形状: {input_data.shape}")
+            print(f"输出形状: {output.shape}")
+
+            assert output.shape == (B, 1), f"输出形状错误: {output.shape}"
+            assert output.dtype == torch.float32, "输出类型错误"
+            assert output.device == device, "输出设备错误"
+
+    print("\n所有测试通过!")

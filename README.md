@@ -1,180 +1,156 @@
 # KineSSM
 
-**KineSSM: Multi-Scale Bidirectional State Space Learning with Body-Structure
-Priors for Pose-Based Rehabilitation Analysis**.
+基于骨骼姿态的康复动作分析实验代码仓库。仓库包含以下内容：
 
-This GitHub release provides a self-contained demonstration of the pretrained
-UI-PRMD exercise-recognition model. The complete training experiments and
-datasets are not included in this release.
+- 三个公开数据集（KIMORE、UI-PRMD、EHE）上的全部训练实验代码，覆盖动作识别（分类）与动作质量评估（回归）两类任务；
+- 每个实验目录均可独立运行，包含训练/测试脚本、数据加载代码、训练权重与结果记录；
+- `Demo/` 提供自包含的推理示例，不依赖任何训练代码即可直接运行。
 
-## Overview
+对应论文：**KineSSM: Body-Structure-Aware State Space Learning for Pose-Based Rehabilitation Assessment**
 
-KineSSM is a compact state-space model for pose-based rehabilitation analysis.
-It supports exercise recognition and per-exercise movement-quality regression
-while handling datasets with different skeleton layouts. Instead of processing
-every dataset-specific joint throughout the network, KineSSM first maps the
-input skeleton to six shared body-part tokens and then models their motion at
-multiple temporal resolutions with bidirectional Mamba blocks.
+数据集不随仓库分发，请按各数据集的官方发布条款自行获取，详见下文。
 
-Pose-based rehabilitation data vary in both joint layout and sequence length.
-KIMORE and EHE use 25-joint skeletons, whereas UI-PRMD uses 39 joints. KineSSM
-resolves this difference before temporal modeling by combining a body-structure
-prior with a multiscale state-space encoder:
-
-```text
-Pose sequence (B, T, J, C)
-        |
-Shared joint MLP + learned joint-position embeddings
-        |
-Dataset-specific local kinematic aggregation
-        |
-Mean pooling into 6 body parts
-(head, torso, left/right arms, left/right legs)
-        |
-Bidirectional Mamba at T, T/2, and T/4 resolutions
-        |
-Fixed time-part mixing + multiscale feature fusion
-        |
-Global pooling
-        |
-Classification or quality-regression head
-```
-
-The model uses the full exercise repetition at inference time, allowing the
-temporal encoder to scan each body-part trajectory in both forward and reverse
-directions. The three temporal branches preserve short transitions while also
-capturing slower movement phases. The architecture has approximately 1.52M
-parameters under the paper configuration.
-
-## Main Features
-
-- **Body-structure prior:** embeds joints, adds local kinematic context, and
-  converts 25- and 39-joint layouts into the same six semantic body parts.
-- **Bidirectional state-space modeling:** applies separate forward and backward
-  Mamba modules to each body-part trajectory.
-- **Multiscale temporal pyramid:** processes sequences at full, half, and
-  quarter temporal resolutions and fuses the aligned outputs.
-- **Two rehabilitation tasks:** uses the same encoder design for multiclass
-  exercise recognition and scalar action-quality assessment.
-- **Compact architecture:** provides a lightweight alternative to dense
-  temporal attention for pose-sequence analysis.
-
-## Supported Tasks and Datasets
-
-| Dataset | Skeleton input | Task | Classes / outputs |
-| --- | --- | --- | --- |
-| EHE | 25 joints, 6 channels | Exercise recognition | 6 exercise classes |
-| KIMORE | 25 joints, 7 channels | Exercise recognition | 5 exercise classes |
-| KIMORE | 25 joints, 7 channels | Quality regression | One score per exercise model |
-| UI-PRMD | 39 joints, 3 channels | Exercise recognition | 10 exercise classes |
-| UI-PRMD | 39 joints, 3 channels | Quality regression | One score per exercise model |
-
-The input to the model is arranged as `(B, T, J, C)`, where `B` is the batch
-size, `T` is the number of frames, `J` is the number of joints, and `C` is the
-number of channels per joint. KIMORE uses position and orientation features;
-UI-PRMD uses 3D positions; EHE combines position and angular features.
-
-The datasets are not redistributed in this repository. Please obtain KIMORE,
-UI-PRMD, and EHE according to the terms of their original publications.
-
-## Public Release Structure
-
-Only the following files are required for the published demonstration:
+## 目录结构
 
 ```text
 KineSSM/
 |-- README.md
-`-- demo/
-    |-- best.pt
-    |-- demo.py
-    |-- STMamba.py
-    |-- requirements.txt
-    `-- README.md
+|-- Demo/                          # 自包含推理示例（UI-PRMD 十类动作识别）
+|   |-- KineSSM.py                 # 网络定义
+|   |-- best.pt                    # 预训练权重
+|   |-- demo.py                    # 命令行推理入口
+|   |-- requirements.txt           # 推理依赖清单
+|   `-- README.md                  # 输入格式与类别说明
+|-- EHE_CLS/
+|   `-- main/                      # EHE 动作识别（6 类，五折交叉验证）
+|       |-- KineSSM.py
+|       |-- train.py
+|       |-- Build_Dataset.py
+|       |-- data_processing.py
+|       |-- checkpoints/           # 各折最优权重
+|       `-- results.txt
+|-- KIMORE_CLS/
+|   `-- main/                      # KIMORE 动作识别（5 类）
+|       |-- KineSSM.py
+|       |-- train.py
+|       |-- Build_Dataset.py
+|       |-- data_processing.py
+|       |-- checkpoints/
+|       `-- results.txt
+|-- KIMORE_REG/
+|   |-- ex1/                       # KIMORE 练习 1 的动作质量回归
+|   |-- ex2/                       # 练习 2
+|   |-- ...                        # （共 5 个练习，目录结构相同）
+|   `-- ex5/                       # 练习 5
+|-- UI-PRMD_CLS/
+|   `-- main/                      # UI-PRMD 动作识别（10 类）
+|       |-- KineSSM.py
+|       |-- train.py
+|       |-- Build_Dataset.py
+|       |-- data_processing.py
+|       |-- checkpoints/
+|       `-- results.txt
+`-- UI-PRMD_REG/
+    |-- ex1/                       # UI-PRMD 练习 1 的动作质量回归
+    |-- ex2/                       # 练习 2
+    |-- ...                        # （共 10 个练习，目录结构相同）
+    `-- ex10/                      # 练习 10
 ```
 
-`demo/STMamba.py` contains the model definition used to create
-`demo/best.pt`. The demo does not import code from any training experiment
-directory.
+## 实验目录说明
 
-## Paper Configuration
+除 `Demo/` 外，每个实验目录（如 `UI-PRMD_REG/ex1/`）内部结构一致，各文件作用如下：
 
-The reported training configuration uses AdamW with an initial learning rate of
-`3e-4`, weight decay of `5e-4`, cosine annealing to `1e-5`, batch size 16,
-gradient clipping at `2.0`, and at most 100 epochs. Classification uses
-cross-entropy; regression uses `0.3 * SmoothL1 + 0.7 * L1`. The paper fixes the
-main optimization seed at 42.
+- `KineSSM.py`：网络定义，供 `train.py` 导入；
+- `train.py`：训练、验证与测试入口。全部超参数和数据路径集中在文件顶部的
+  `TrainingConfig` 类中，直接运行即可完成一次完整实验；
+- `Build_Dataset.py`：读取原始数据并完成数据集划分与 DataLoader 构建。KIMORE 与
+  UI-PRMD 的实验按 80% / 10% / 10% 划分训练 / 验证 / 测试；EHE 的实验使用数据集
+  自带的五折划分（训练折合并后再按 80% / 20% 划分训练 / 验证）；
+- `data_processing.py`：原始数据文件的读取与整理；
+- `checkpoints/`：训练过程中验证指标最优的模型权重（`EHE_CLS` 按交叉验证的每一折
+  单独保存）；
+- `results.txt`：测试集指标记录（分类为 Accuracy / F1 等，回归为 MAE / RMSE）；
+- `checkLabel.py`、`test_groups.py`：标签与关节分组的辅助检查脚本（仅部分目录提供）。
 
-The full training code and preprocessing pipelines are outside this compact
-GitHub demo release. The files under `demo/` are intended for inference with
-the included UI-PRMD classification checkpoint.
+`EHE_CLS/main/train.py` 与其余实验的区别：它会依次执行五折交叉验证，每一折独立
+训练、保存权重并记录该折指标，运行结束后在 `results.txt` 中输出各折结果及汇总
+（均值 ± 标准差）。
 
-## Demo
+## 环境准备
 
-The `demo/` directory is a self-contained UI-PRMD ten-class recognition entry
-point. It includes the checkpoint, model definition, inference script, and
-dependency list.
+- Python 3 与 PyTorch（GPU 版本，需与 CUDA 匹配）；
+- `mamba-ssm`：Windows 原生环境支持不完整，建议在 Linux 或 WSL 中安装与运行
+  （`KIMORE_REG` 各目录下的 `requirements.txt` 附有 WSL 路径说明）；
+- 其他依赖：`numpy`、`pandas`、`scikit-learn`。
 
-From the repository root:
+安装示例：
 
 ```bash
-cd demo
+pip install numpy pandas scikit-learn torch mamba-ssm
+```
+
+若在 WSL 中运行，可直接访问 Windows 磁盘（`/mnt/c` 对应 `C:\`，`/mnt/d`
+对应 `D:\`），实验代码中的默认数据路径即按此方式书写。
+
+## 数据集
+
+KIMORE、UI-PRMD、EHE 三个数据集均不随仓库分发，请根据各自论文的发布条款获取，
+并整理为各实验 `data_processing.py` 可读取的格式。
+
+数据路径由各实验 `train.py` 中 `TrainingConfig.data_dir` 指定，运行前修改为本机
+实际路径即可。各实验的默认值如下（作者环境下的 WSL 路径，仅供参考）：
+
+| 实验 | 默认 data_dir |
+| --- | --- |
+| `EHE_CLS/main` | `/mnt/d/Code/EHE/egcnplusplus/EHE_dataset/elderlyhome` |
+| `KIMORE_CLS/main` | `/mnt/d/Code/NewDataset` |
+| `KIMORE_REG/exN` | `/mnt/d/Code/NewDataset/exN`（N = 1..5） |
+| `UI-PRMD_CLS/main` | `/mnt/d/Code/Data and Scores csv` |
+| `UI-PRMD_REG/exN` | `/mnt/d/Code/Data and Scores csv`（N = 1..10） |
+
+## 使用方法
+
+### 训练与评估
+
+进入任一实验目录，修改 `TrainingConfig.data_dir` 后运行 `train.py`。例如：
+
+```bash
+cd UI-PRMD_REG/ex1
+# 编辑 train.py，将 TrainingConfig.data_dir 改成本机数据路径
+python train.py
+```
+
+运行完成后：
+
+- 最优权重保存在 `checkpoints/` 下；
+- 测试指标写入 `results.txt`。
+
+`EHE_CLS` 一次运行即完成五折交叉验证，无需重复启动：
+
+```bash
+cd EHE_CLS/main
+python train.py
+```
+
+### Demo 推理
+
+`Demo/` 是一个自包含的 UI-PRMD 十类动作识别示例，包含预训练权重、网络定义、
+推理脚本与依赖清单：
+
+```bash
+cd Demo
 pip install -r requirements.txt
 python demo.py --input path/to/sample.npy
 ```
 
-NumPy input may have shape `(T, 39, 3)`, `(3, T, 39)`, `(N, T, 39, 3)`, or
-`(N, 3, T, 39)`. For batched input, use `--index` to select a sample. The
-number of frames must be between 1 and 300.
+支持的输入包括：形状为 `(T, 39, 3)`、`(3, T, 39)` 或批量形式的 NumPy 文件，以及
+展平的 UI-PRMD CSV 文件（需通过 `--frames` 指定帧数）。`--top-k`（输出前 k 个
+预测）、`--device`（cpu / cuda）、`--weights`（指定其他权重）等参数的完整说明及
+类别映射见 [`Demo/README.md`](Demo/README.md)。
 
-Flattened UI-PRMD CSV files are also supported. Each row must contain one sample
-flattened in `(3, T, 39)` order. Pass the frame count with `--frames`:
+## 引用
 
-```bash
-python demo.py --input path/to/Correct_data_S1.csv --frames 240
-```
+引用信息将在论文发表后补充，现阶段请以论文标题引用：
 
-Use `--top-k` to change the number of printed predictions, `--device cpu` or
-`--device cuda` to select the inference device, and `--weights` to use another
-compatible checkpoint. See [`demo/README.md`](demo/README.md) for the complete
-input specification and class mapping.
-
-The demo does not apply additional normalization because the UI-PRMD
-classification training pipeline uses the input values directly. UI-PRMD
-samples are not included in this repository and must be obtained under the
-dataset's original distribution terms.
-
-## Paper Results
-
-Under the evaluation protocols described in the paper, KineSSM reports:
-
-| Task | Dataset | Metric | Result |
-| --- | --- | --- | ---: |
-| Recognition | EHE | Accuracy | 97.68% |
-| Recognition | KIMORE | Accuracy | 94.94% |
-| Recognition | UI-PRMD | Accuracy | 98.51% |
-| Quality regression | KIMORE | Mean MAD / RMSE over 5 exercises | 0.102 / 0.182 |
-| Quality regression | UI-PRMD | Mean MAD / RMSE over 10 exercises | 0.0124 / 0.0156 |
-
-With 1.52M parameters and 3.76G FLOPs, the model provides a compact
-accuracy-size trade-off. In the controlled KIMORE exercise-2 ablations,
-removing six-part grouping increased MAD from 0.0832 to 0.1535, while bypassing
-the temporal encoder increased MAD to 0.1748. Six body-part groups and three
-temporal scales produced the lowest errors among the tested variants.
-
-## Evaluation Scope
-
-KIMORE and UI-PRMD results use fixed sample-level random splits with an 80/10/10
-train/validation/test ratio. EHE uses the supplied five-fold protocol, holding
-out one fold at a time. These experiments evaluate within-dataset performance
-and do not establish subject-independent or cross-exercise generalization.
-The KIMORE exercise-2 ablations use one seed and therefore do not provide
-variance estimates. See the paper for the complete protocol, per-exercise
-results, ablations, and limitations.
-
-## Citation
-
-Citation information will be added after publication. In the meantime, please
-refer to the manuscript by its title:
-
-> KineSSM: Multi-Scale Bidirectional State Space Learning with Body-Structure
-> Priors for Pose-Based Rehabilitation Analysis.
+> KineSSM: Body-Structure-Aware State Space Learning for Pose-Based Rehabilitation Assessment

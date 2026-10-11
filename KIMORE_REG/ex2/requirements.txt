@@ -1,0 +1,8 @@
+# 由于mamba-ssm在Windows上不完全支持，在WSL环境中安装
+
+# 先安装WSL，然后在WSL中安装mamba-ssm
+
+# WSL 可以直接访问 Windows 磁盘：
+# /mnt/c/ 对应 C:\
+# /mnt/d/ 对应 D:\
+

@@ -1,0 +1,17 @@
+5-Fold Cross-Validation Results
+Dataset: EHE Classification
+Benchmark: cv_cs
+Classes: 6
+Config: batch=16, lr=0.0003, epochs=100, seed=42
+
+Per-Iteration Results:
+Iteration 1 (test fold 5): Accuracy=0.9840, Macro-F1=0.9880, Micro-F1=0.9840
+Iteration 2 (test fold 4): Accuracy=1.0000, Macro-F1=1.0000, Micro-F1=1.0000
+Iteration 3 (test fold 3): Accuracy=1.0000, Macro-F1=1.0000, Micro-F1=1.0000
+Iteration 4 (test fold 2): Accuracy=1.0000, Macro-F1=1.0000, Micro-F1=1.0000
+Iteration 5 (test fold 1): Accuracy=1.0000, Macro-F1=1.0000, Micro-F1=1.0000
+
+Summary:
+Overall Accuracy: 0.9968 ± 0.0064
+Macro-F1: 0.9976 ± 0.0048
+Micro-F1: 0.9968 ± 0.0064

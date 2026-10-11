@@ -1,0 +1,7 @@
+Regression Results
+Data dir: /mnt/d/Code/NewDataset/ex2
+Config: batch=16, lr=0.0003, epochs=100, seed=42
+
+MAE:      0.0817
+RMSE:     0.1421
+Spearman: 0.9842

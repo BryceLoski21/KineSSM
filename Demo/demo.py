@@ -161,12 +161,12 @@ def load_pose(path: Path, index: int, frames: int | None) -> np.ndarray:
 
 def load_model(weights_path: Path, device):
     import torch
-    from STMamba import SpatialTemporalPoseMamba
+    from KineSSM import KineSSM
 
     if not weights_path.exists():
         raise FileNotFoundError(f"Checkpoint not found: {weights_path}")
 
-    model = SpatialTemporalPoseMamba(
+    model = KineSSM(
         joint_num=NUM_JOINTS,
         in_channels=NUM_CHANNELS,
         embed_dim=128,
